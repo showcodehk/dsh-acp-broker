@@ -1,0 +1,10 @@
+# 挂载 dsh-acp-broker。
+#
+# name 写包名而不是 './index.js'：Cordis 把 name 当模块说明符解析，写路径会被解析成
+# 绝对路径，插件管理页里的"完整名称"就变成一个 file:/// 链接；写包名则解析到包本身
+# （package.json 的 exports["."] = ./index.js），显示名就是 dsh-acp-broker。
+#
+# 新增插件必须写在 insert 下：顶层 `- id:` 只能替换已存在的行，对不存在的 id 静默跳过。
+- insert:
+    - id: dsh-acp-broker
+      name: 'dsh-acp-broker'

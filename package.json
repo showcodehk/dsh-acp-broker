@@ -1,0 +1,64 @@
+{
+  "name": "dsh-acp-broker",
+  "version": "1.0.0",
+  "description": "把任务委派给本机 Agent CLI 执行，broker 负责 ACP 连接、任务队列与状态，调用方的上下文窗口不参与执行过程。",
+  "type": "module",
+  "main": "index.js",
+  "icon": "./assets/icons/icon.svg",
+  "exports": {
+    ".": "./index.js",
+    "./broker": "./broker.mjs",
+    "./client": "./client.js",
+    "./package.json": "./package.json"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-ui-settings-general"
+      ]
+    }
+  },
+  "license": "MIT",
+  "engines": {
+    "node": ">=20.11"
+  },
+  "keywords": [
+    "mcp",
+    "acp",
+    "agent",
+    "agent-cli",
+    "dsh-plugin",
+    "dsh-bundle",
+    "delegation",
+    "deepseek-harness",
+    "codebuddy",
+    "qodercn"
+  ],
+  "scripts": {
+    "check": "node --check broker.mjs && node --check lib/runtime.mjs && node --check lib/platform.mjs && node --check lib/config-schema.mjs && node --check lib/constants.mjs && node --check index.js",
+    "smoke": "node tools/mcp-stdio-check.mjs",
+    "release": "node scripts/build-release.mjs"
+  },
+  "files": [
+    "lib",
+    "assets",
+    "index.js",
+    "client.js",
+    "broker.mjs",
+    "cordis.patch.yml",
+    "tools/mcp-stdio-check.mjs",
+    "broker.config.example.json",
+    "LICENSE"
+  ],
+  "os": [
+    "win32",
+    "linux",
+    "darwin"
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "tdai": {
+    "enabled": false,
+    "knowledgeUrl": "http://127.0.0.1:8424/v3",
+    "memoryUrl": "http://127.0.0.1:8420/v3",
+    "apiKey": "local",
+    "serviceId": "default",
+    "userId": "usr-xxx",
+    "teamId": "team-xxx",
+    "agentId": "agt-xxx"
+  },
+  "agents": {
+    "enabled": ["codebuddy"],
+    "bypass": {}
+  },
+  "limits": {
+    "maxSlots": 3
+  }
+}
