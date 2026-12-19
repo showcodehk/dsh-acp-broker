@@ -73,12 +73,37 @@ function Find-Dsh {
     if ($onPath) { return $onPath.Source }
 
     $suffix = 'resources\runtime\cli\bin\dsh.cmd'
-    $candidates = @(
-        (Join-Path $env:ProgramFiles "DeepSeekHarness\$suffix"),
-        (Join-Path $env:LOCALAPPDATA "Programs\DeepSeekHarness\$suffix")
+
+    # The installer records the real install directory in the uninstall
+    # registry and in its HKCU product key. Read those before falling back to
+    # the default location: the user may install to any local fixed disk.
+    # These are read-only lookups and need no elevation. Missing or unreadable
+    # keys fall through.
+    $uninstallRoots = @(
+        'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
+        'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
+        'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
     )
-    foreach ($candidate in $candidates) {
-        if ($candidate -and (Test-Path -LiteralPath $candidate)) { return $candidate }
+    $installs = Get-ItemProperty $uninstallRoots -ErrorAction SilentlyContinue |
+        Where-Object { ($_.DisplayName -match 'DeepSeek\s*Harness') -and $_.InstallLocation }
+    foreach ($inst in $installs) {
+        $candidate = Join-Path $inst.InstallLocation $suffix
+        if (Test-Path -LiteralPath $candidate) { return $candidate }
+    }
+
+    $productKeys = Get-ChildItem 'HKCU:\SOFTWARE' -ErrorAction SilentlyContinue |
+        ForEach-Object { Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue } |
+        Where-Object { $_.InstallLocation }
+    foreach ($key in $productKeys) {
+        $candidate = Join-Path $key.InstallLocation $suffix
+        if (Test-Path -LiteralPath $candidate) { return $candidate }
+    }
+
+    # Per-user desktop installer default:
+    # %LOCALAPPDATA%\Programs\DeepSeek Harness
+    if ($env:LOCALAPPDATA) {
+        $candidate = Join-Path $env:LOCALAPPDATA "Programs\DeepSeek Harness\$suffix"
+        if (Test-Path -LiteralPath $candidate) { return $candidate }
     }
     throw "dsh CLI not found. Add it to PATH, or set DSH_BIN to the full path of dsh.cmd."
 }

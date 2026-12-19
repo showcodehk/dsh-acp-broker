@@ -58,9 +58,11 @@ fetch_to() {
   fi
 }
 
-# The CLI ships inside the desktop app. The current macOS bundle is
-# "DeepSeek Harness.app" (space included); the unspaced spellings remain as
-# fallbacks for older or renamed installs.
+# DeepSeek Harness Desktop registers its `dsh` command at /usr/local/bin/dsh
+# on macOS and ~/.local/bin/dsh on Linux (Manage dsh Command). Without that
+# command the macOS app still bundles the CLI at
+# Contents/Resources/runtime/cli/bin/dsh. /usr/local/bin/dsh is also where
+# `npm install -g @deepseek-ai/dsh` lands under the default system prefix.
 find_dsh() {
   if [ -n "${DSH_BIN:-}" ]; then
     printf '%s' "$DSH_BIN"
@@ -70,19 +72,31 @@ find_dsh() {
     command -v dsh
     return 0
   fi
-  for candidate in \
-    "/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh" \
-    "$HOME/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh" \
-    "/Applications/DeepSeekHarness.app/Contents/Resources/runtime/cli/bin/dsh" \
-    "$HOME/Applications/DeepSeekHarness.app/Contents/Resources/runtime/cli/bin/dsh" \
-    "$HOME/.local/share/deepseek-harness/runtime/cli/bin/dsh" \
-    "/opt/deepseek-harness/runtime/cli/bin/dsh"
-  do
-    if [ -x "$candidate" ]; then
-      printf '%s' "$candidate"
-      return 0
-    fi
-  done
+  case "$(uname -s 2>/dev/null || true)" in
+    Darwin)
+      for candidate in \
+        "/usr/local/bin/dsh" \
+        "/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh" \
+        "$HOME/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh"
+      do
+        if [ -x "$candidate" ]; then
+          printf '%s' "$candidate"
+          return 0
+        fi
+      done
+      ;;
+    *)
+      for candidate in \
+        "$HOME/.local/bin/dsh" \
+        "/usr/local/bin/dsh"
+      do
+        if [ -x "$candidate" ]; then
+          printf '%s' "$candidate"
+          return 0
+        fi
+      done
+      ;;
+  esac
   return 1
 }
 
@@ -92,8 +106,18 @@ fi
 
 if ! DSH=$(find_dsh); then
   say "dsh CLI not found."
-  say "Set DSH_BIN to the dsh executable, or add dsh to PATH. On macOS the bundled CLI is:"
-  say "  /Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh"
+  say "Set DSH_BIN to the dsh executable, or add dsh to PATH."
+  case "$(uname -s 2>/dev/null || true)" in
+    Darwin)
+      say "On macOS, run Manage dsh Command... -> Install inside DeepSeek Harness (installs /usr/local/bin/dsh),"
+      say "or set DSH_BIN to the bundled CLI:"
+      say "  /Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh"
+      ;;
+    *)
+      say "On Linux, the desktop app installs ~/.local/bin/dsh (add it to PATH), or install the npm CLI:"
+      say "  npm install -g @deepseek-ai/dsh"
+      ;;
+  esac
   exit 1
 fi
 

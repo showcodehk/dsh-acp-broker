@@ -121,7 +121,7 @@ Further reduces the tokens the model spends on reasoning.
 
 ### Rationale
 
-Because the DSH-side main agent exists to schedule and report, and needs no deep reasoning or deliberation — deciding whether to dispatch, writing a clear spec and bringing the result back relies on rules and evidence, not long chains of thought. This is the most aggressive of the practices; **decide whether to adopt it according to the actual shape of your tasks**.
+Because the DSH-side main agent exists to schedule and report, and needs no deep reasoning or deliberation — how to dispatch, writing a clear spec and bringing the result back relies on rules and evidence, not long chains of thought. This is the most aggressive of the practices; **decide whether to adopt it according to the actual shape of your tasks**.
 
 ---
 

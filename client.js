@@ -1,11 +1,12 @@
 // The bundle's Client half: one settings page for broker.config.json.
 //
-// The page owns four configuration groups — run limits, Agent CLIs, TDAI, and
-// below them a read-only view of state/ with a two-step cleanup (preview, then
-// execute). TDAI is the only section written in full from here: its addresses,
-// identity and switch all live behind these inputs, because a per-task choice
-// was removed (one broker has one memory of who it is). The page never reads the
-// file itself, so a broken config cannot be papered over from this side.
+// The page owns four configuration groups — run limits, Agent CLIs, TDAI,
+// AnySearch — and below them a read-only view of state/ with a two-step cleanup
+// (preview, then execute). TDAI and AnySearch are written in full from here:
+// their addresses, credentials and switches all live behind these inputs,
+// because a per-task choice was removed (one broker has one memory / one search
+// entrance). The page never reads the file itself, so a broken config cannot be
+// papered over from this side.
 //
 // Styling stays on the theme's alias tokens with currentColor fallbacks: a
 // plugin must follow the host palette, not bring one. No literal colour appears
@@ -47,6 +48,23 @@ window.__ModuleLoader__.load({
       { key: "userId", label: "UserID" },
       { key: "teamId", label: "TeamID" },
       { key: "agentId", label: "AgentID" },
+    ];
+    // Mirrors ANYSEARCH_DEFAULTS / ANYSEARCH_LIMITS / ANYSEARCH_REQUIRED in
+    // lib/config-schema.mjs; browser script, so kept in step by hand.
+    const ANYSEARCH_DEFAULTS = {
+      enabled: false,
+      apiUrl: "https://api.anysearch.com",
+      apiKey: "",
+      maxResults: "5",
+      maxSearchesPerTask: "5",
+    };
+    const ANYSEARCH_LIMITS = {
+      maxResults: { min: 1, max: 10, fallback: 5 },
+      maxSearchesPerTask: { min: 1, max: 20, fallback: 5 },
+    };
+    const ANYSEARCH_REQUIRED = [
+      { key: "apiUrl", label: "API URL" },
+      { key: "apiKey", label: "API Key" },
     ];
 
     const C = {
@@ -604,10 +622,12 @@ window.__ModuleLoader__.load({
       const [bypass, setBypass] = React.useState({});
       const [timeoutText, setTimeoutText] = React.useState(String(APPROVAL_TIMEOUT.fallback));
       const [tdai, setTdai] = React.useState({ ...TDAI_DEFAULTS });
+      const [anysearch, setAnysearch] = React.useState({ ...ANYSEARCH_DEFAULTS });
       // The apiKey is a local shared secret, not a user password, but it is still
       // a credential: it starts masked and can be revealed when someone needs to
       // check what is actually configured.
       const [showToken, setShowToken] = React.useState(false);
+      const [showSearchToken, setShowSearchToken] = React.useState(false);
       const [saving, setSaving] = React.useState(false);
       const [detecting, setDetecting] = React.useState(false);
       const [detectError, setDetectError] = React.useState("");
@@ -636,6 +656,20 @@ window.__ModuleLoader__.load({
           else if (typeof storedTdai[key] === "string") nextTdai[key] = storedTdai[key];
         }
         setTdai(nextTdai);
+        const storedAnysearch = data.anysearch ?? {};
+        const nextAnysearch = { ...ANYSEARCH_DEFAULTS };
+        nextAnysearch.enabled = storedAnysearch.enabled === true;
+        for (const key of ["apiUrl", "apiKey"]) {
+          if (typeof storedAnysearch[key] === "string") nextAnysearch[key] = storedAnysearch[key];
+        }
+        for (const [key, range] of [
+          ["maxResults", ANYSEARCH_LIMITS.maxResults],
+          ["maxSearchesPerTask", ANYSEARCH_LIMITS.maxSearchesPerTask],
+        ]) {
+          const value = Number(storedAnysearch[key]);
+          nextAnysearch[key] = Number.isInteger(value) ? String(value) : String(range.fallback);
+        }
+        setAnysearch(nextAnysearch);
       }, []);
 
       // The probe runs on its own route. It only ever replaces the status
@@ -726,13 +760,59 @@ window.__ModuleLoader__.load({
         const right = key === "enabled" ? b?.enabled === true : String(b?.[key] ?? "");
         return left === right;
       });
+      // AnySearch mirrors the server rules: apiUrl must be https:// (and carry no
+      // credentials), counts must be integers in range, and switching it on needs
+      // both required fields. Counts/URL are checked even while off, because the
+      // server refuses malformed values regardless of the switch.
+      const anysearchMissing = ANYSEARCH_REQUIRED.filter(
+        ({ key }) => !String(anysearch[key] ?? "").trim(),
+      );
+      const httpsUrlOk = (value) => {
+        const text = String(value ?? "").trim();
+        if (!text) return true;
+        try {
+          const parsed = new URL(text);
+          return (
+            parsed.protocol === "https:" &&
+            Boolean(parsed.hostname) &&
+            !parsed.username &&
+            !parsed.password
+          );
+        } catch {
+          return false;
+        }
+      };
+      const parseSearchCount = (value, range) => {
+        const text = String(value ?? "").trim();
+        if (!/^\d+$/.test(text)) return null;
+        const number = Number(text);
+        return Number.isInteger(number) && number >= range.min && number <= range.max ? number : null;
+      };
+      const anysearchMaxResults = parseSearchCount(anysearch.maxResults, ANYSEARCH_LIMITS.maxResults);
+      const anysearchMaxSearches = parseSearchCount(
+        anysearch.maxSearchesPerTask,
+        ANYSEARCH_LIMITS.maxSearchesPerTask,
+      );
+      const anysearchNumbersValid = anysearchMaxResults !== null && anysearchMaxSearches !== null;
+      const anysearchUrlValid = httpsUrlOk(anysearch.apiUrl);
+      const anysearchValid =
+        anysearchUrlValid &&
+        anysearchNumbersValid &&
+        (!anysearch.enabled || anysearchMissing.length === 0);
+      const sameAnysearch = (a, b) =>
+        ["enabled", "apiUrl", "apiKey", "maxResults", "maxSearchesPerTask"].every((key) => {
+          const left = key === "enabled" ? a.enabled === true : String(a[key] ?? "");
+          const right = key === "enabled" ? b?.enabled === true : String(b?.[key] ?? "");
+          return left === right;
+        });
       const dirty =
         view !== null &&
         (slots !== view.maxSlots ||
           !sameSelection(selected, view.agents.selected) ||
           !sameBypass(bypass, view.agents.bypass) ||
           timeout !== view.approvalTimeoutSec ||
-          !sameTdai(tdai, view.tdai));
+          !sameTdai(tdai, view.tdai) ||
+          !sameAnysearch(anysearch, view.anysearch));
       const canSave =
         phase === "ready" &&
         dirty &&
@@ -740,6 +820,7 @@ window.__ModuleLoader__.load({
         timeoutValid &&
         agentsValid &&
         tdaiValid &&
+        anysearchValid &&
         !saving;
 
       const edit = (fn) => {
@@ -770,6 +851,11 @@ window.__ModuleLoader__.load({
           setTdai((current) => ({ ...current, [key]: value }));
         });
 
+      const setAnysearchField = (key, value) =>
+        edit(() => {
+          setAnysearch((current) => ({ ...current, [key]: value }));
+        });
+
       const save = async () => {
         if (!canSave) return;
         setSaving(true);
@@ -782,6 +868,13 @@ window.__ModuleLoader__.load({
               agents: { enabled: selected, bypass },
               approvalTimeoutSec: timeout,
               tdai,
+              anysearch: {
+                enabled: anysearch.enabled,
+                apiUrl: anysearch.apiUrl,
+                apiKey: anysearch.apiKey,
+                maxResults: anysearchMaxResults,
+                maxSearchesPerTask: anysearchMaxSearches,
+              },
             }),
           );
           setSaved(true);
@@ -843,6 +936,33 @@ window.__ModuleLoader__.load({
           "div",
           { key, style: styles.col },
           h("label", { style: styles.fieldLabel, htmlFor: `${fieldId}-tdai-${key}` }, label),
+          action ? h("div", { style: styles.inputWrap }, input, action) : input,
+        );
+      };
+
+      const anysearchField = (
+        key,
+        label,
+        { type = "text", placeholder = "", action = null, min = undefined, max = undefined, step = undefined } = {},
+      ) => {
+        const input = h("input", {
+          id: `${fieldId}-anysearch-${key}`,
+          type,
+          value: anysearch[key],
+          placeholder,
+          min,
+          max,
+          step,
+          style: action ? { ...styles.textInput, paddingRight: "34px" } : styles.textInput,
+          disabled: saving,
+          autoComplete: "off",
+          spellCheck: false,
+          onChange: (event) => setAnysearchField(key, event.target.value),
+        });
+        return h(
+          "div",
+          { key, style: styles.col },
+          h("label", { style: styles.fieldLabel, htmlFor: `${fieldId}-anysearch-${key}` }, label),
           action ? h("div", { style: styles.inputWrap }, input, action) : input,
         );
       };
@@ -1139,7 +1259,113 @@ window.__ModuleLoader__.load({
             ? null
             : h("p", { style: styles.invalid }, "地址必须以 http:// 或 https:// 开头。"),
         ),
-        // 区块四 · 保存
+        // 区块四 · AnySearch
+        h(
+          "div",
+          { style: styles.block, role: "group", "aria-label": "AnySearch" },
+          h(
+            "div",
+            { style: styles.headRow },
+            h("h3", { style: styles.title }, "AnySearch"),
+            h(
+              "label",
+              { style: styles.switchWrap },
+              h(
+                "span",
+                { style: styles.switch },
+                h("input", {
+                  type: "checkbox",
+                  role: "switch",
+                  "aria-label": "启用 AnySearch",
+                  checked: anysearch.enabled,
+                  disabled: saving,
+                  style: {
+                    ...styles.switchInput,
+                    borderColor: anysearch.enabled ? C.brand : C.control,
+                    background: anysearch.enabled ? C.brand : C.control,
+                    cursor: saving ? "not-allowed" : "pointer",
+                  },
+                  onChange: (event) => setAnysearchField("enabled", event.target.checked),
+                }),
+                h("span", {
+                  "aria-hidden": "true",
+                  style: { ...styles.knob, left: anysearch.enabled ? "16px" : "2px" },
+                }),
+              ),
+              h("span", { style: styles.switchText }, anysearch.enabled ? "已开启" : "已关闭"),
+            ),
+          ),
+          h(
+            "p",
+            { style: styles.hint },
+            "开启后，委派任务时会打开本机 127.0.0.1 回环入口，并在任务包注入「# 可选工具」段；broker 持有真实 API Key，Agent CLI 只拿到每轮独立、轮次结束即撤销的本机凭证。",
+          ),
+          h(
+            "div",
+            { style: styles.grid },
+            anysearchField("apiUrl", "API URL", {
+              placeholder: "https://api.anysearch.com",
+            }),
+            anysearchField("apiKey", "API Key", {
+              type: showSearchToken ? "text" : "password",
+              action: h(
+                "button",
+                {
+                  type: "button",
+                  style: saving
+                    ? { ...styles.inputAction, opacity: 0.5, cursor: "not-allowed" }
+                    : styles.inputAction,
+                  "aria-label": showSearchToken ? "隐藏" : "显示",
+                  "aria-pressed": showSearchToken,
+                  title: showSearchToken ? "隐藏" : "显示",
+                  disabled: saving,
+                  onMouseDown: (event) => event.preventDefault(),
+                  onClick: () => edit(() => setShowSearchToken((current) => !current)),
+                },
+                h(EyeIcon, { off: showSearchToken }),
+              ),
+            }),
+            anysearchField("maxResults", "单次搜索结果条数", {
+              type: "number",
+              min: ANYSEARCH_LIMITS.maxResults.min,
+              max: ANYSEARCH_LIMITS.maxResults.max,
+              step: 1,
+              placeholder: String(ANYSEARCH_LIMITS.maxResults.fallback),
+            }),
+            anysearchField("maxSearchesPerTask", "每轮最多调用次数", {
+              type: "number",
+              min: ANYSEARCH_LIMITS.maxSearchesPerTask.min,
+              max: ANYSEARCH_LIMITS.maxSearchesPerTask.max,
+              step: 1,
+              placeholder: String(ANYSEARCH_LIMITS.maxSearchesPerTask.fallback),
+            }),
+          ),
+          anysearch.enabled && anysearchMissing.length
+            ? h(
+                "p",
+                { style: styles.invalid },
+                `开启前还需填写：${anysearchMissing.map((item) => item.label).join("、")}`,
+              )
+            : null,
+          anysearchUrlValid
+            ? null
+            : h("p", { style: styles.invalid }, "API 地址仅允许 https://（且不能包含用户名或密码）。"),
+          anysearchMaxResults === null
+            ? h(
+                "p",
+                { style: styles.invalid },
+                `单次搜索结果条数必须是 ${ANYSEARCH_LIMITS.maxResults.min}–${ANYSEARCH_LIMITS.maxResults.max} 之间的整数。`,
+              )
+            : null,
+          anysearchMaxSearches === null
+            ? h(
+                "p",
+                { style: styles.invalid },
+                `每轮最多调用次数必须是 ${ANYSEARCH_LIMITS.maxSearchesPerTask.min}–${ANYSEARCH_LIMITS.maxSearchesPerTask.max} 之间的整数。`,
+              )
+            : null,
+        ),
+        // 区块五 · 保存
         h(
           "div",
           { style: styles.block },

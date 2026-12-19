@@ -11,10 +11,18 @@ import {
   AGENT_IDS,
   DEFAULT_AGENTS,
   LIMITS,
+  isHttpsUrl,
   normalizeAgents,
+  normalizeAnySearch,
   normalizeTdai,
 } from "./lib/config-schema.mjs";
 import { byId } from "./lib/agents/index.mjs";
+import {
+  AnySearchProxy,
+  prepareSearchTurn,
+  renderAnysearchBlock,
+  renderAnysearchUpdate,
+} from "./lib/anysearch.mjs";
 import { configPath, resolveDataDir, stateDir } from "./lib/data-dir.mjs";
 import { SERVER_NAME } from "./lib/constants.mjs";
 import { RuntimeClient, updateText } from "./lib/runtime.mjs";
@@ -162,6 +170,39 @@ function resolveTdai(raw) {
   const base = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
   return normalizeTdai(fromEnv ? { ...base, ...fromEnv } : base);
 }
+
+// AnySearch mirrors TDAI: the real key and base URL live in the config file or
+// (for tests only) in these environment variables, and both are stripped from
+// every worker CLI environment by cliEnv().
+const ANYSEARCH_ENV_FIELDS = [
+  ["CB_ANYSEARCH_API_URL", "apiUrl"],
+  ["CB_ANYSEARCH_API_KEY", "apiKey"],
+  ["CB_ANYSEARCH_MAX_RESULTS", "maxResults"],
+  ["CB_ANYSEARCH_MAX_SEARCHES_PER_TASK", "maxSearchesPerTask"],
+];
+
+function anysearchEnvOverrides() {
+  const raw = {};
+  let any = false;
+  for (const [env, field] of ANYSEARCH_ENV_FIELDS) {
+    const value = process.env[env];
+    if (value === undefined || value === "") continue;
+    raw[field] = value;
+    any = true;
+  }
+  const flag = process.env.CB_ANYSEARCH_ENABLED;
+  if (flag !== undefined && flag !== "") {
+    raw.enabled = flag === "1" || flag.toLowerCase() === "true";
+    any = true;
+  }
+  return any ? raw : null;
+}
+
+function resolveAnysearch(raw) {
+  const fromEnv = anysearchEnvOverrides();
+  const base = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+  return normalizeAnySearch(fromEnv ? { ...base, ...fromEnv } : base);
+}
 // Not a display limit: a guard against one tool result flooding the caller's
 // context. Normal reports (a few KB) never reach it. Anything above it is
 // returned as a short preview plus the path to the full text on disk.
@@ -277,6 +318,7 @@ const live = {
   agents: AGENTS,
   approvalTimeoutMs: APPROVAL_TIMEOUT_MS,
   tdai: resolveTdai(CONFIG?.tdai),
+  anysearch: resolveAnysearch(CONFIG?.anysearch),
 };
 let configReadFailureLogged = false;
 // The raw inputs behind `live`. The file is re-read every call, but only changed
@@ -288,6 +330,7 @@ let liveSource = JSON.stringify([
   approvalTimeoutMsFromEnv() ?? null,
   CONFIG?.approval?.timeoutSec ?? null,
   CONFIG?.tdai ?? null,
+  CONFIG?.anysearch ?? null,
 ]);
 
 function liveSettings() {
@@ -313,7 +356,8 @@ function liveSettings() {
   const rawTimeoutMs = approvalTimeoutMsFromEnv() ?? null;
   const rawTimeoutSec = parsed?.approval?.timeoutSec ?? null;
   const rawTdai = parsed?.tdai ?? null;
-  const source = JSON.stringify([rawSlots, rawAgents, rawTimeoutMs, rawTimeoutSec, rawTdai]);
+  const rawAnysearch = parsed?.anysearch ?? null;
+  const source = JSON.stringify([rawSlots, rawAgents, rawTimeoutMs, rawTimeoutSec, rawTdai, rawAnysearch]);
   if (source === liveSource) return live;
 
   const maxSlots = resolveMaxSlots(rawSlots ?? DEFAULT_MAX_SLOTS);
@@ -321,19 +365,22 @@ function liveSettings() {
   const approvalTimeoutMs =
     rawTimeoutMs ?? resolveApprovalTimeoutMs(rawTimeoutSec ?? DEFAULT_APPROVAL_TIMEOUT_SEC);
   const tdai = resolveTdai(rawTdai);
+  const anysearch = resolveAnysearch(rawAnysearch);
   liveSource = source;
   if (
     maxSlots !== live.maxSlots ||
     approvalTimeoutMs !== live.approvalTimeoutMs ||
     JSON.stringify(agents) !== JSON.stringify(live.agents) ||
-    JSON.stringify(tdai) !== JSON.stringify(live.tdai)
+    JSON.stringify(tdai) !== JSON.stringify(live.tdai) ||
+    JSON.stringify(anysearch) !== JSON.stringify(live.anysearch)
   ) {
     live.maxSlots = maxSlots;
     live.agents = agents;
     live.approvalTimeoutMs = approvalTimeoutMs;
     live.tdai = tdai;
+    live.anysearch = anysearch;
     log(
-      `config reloaded: maxSlots=${maxSlots} agents=${agents.enabled.join(",")} bypass=${JSON.stringify(agents.bypass)} approvalTimeout=${Math.round(approvalTimeoutMs / 1000)}s tdai=${tdai.enabled ? "on" : "off"}`,
+      `config reloaded: maxSlots=${maxSlots} agents=${agents.enabled.join(",")} bypass=${JSON.stringify(agents.bypass)} approvalTimeout=${Math.round(approvalTimeoutMs / 1000)}s tdai=${tdai.enabled ? "on" : "off"} anysearch=${anysearch.enabled ? (anysearchReady(anysearch) ? "on" : "incomplete") : "off"}`,
     );
   }
   return live;
@@ -353,6 +400,36 @@ function liveTdai() {
 /** Switched on *and* everything the memory service needs is filled in. */
 function tdaiReady(tdai) {
   return Boolean(tdai?.enabled) && (tdai.missing?.length ?? 0) === 0;
+}
+
+/** Switched on, required fields filled and the API address is HTTPS. */
+function anysearchReady(anysearch) {
+  return (
+    Boolean(anysearch?.enabled) &&
+    (anysearch.missing?.length ?? 0) === 0 &&
+    isHttpsUrl(anysearch.apiUrl)
+  );
+}
+
+function liveAnysearch() {
+  return liveSettings().anysearch;
+}
+
+// One proxy per broker process. It binds lazily inside prepareSearchTurn and
+// closes itself when the last per-round credential is revoked. The handler
+// re-reads liveAnysearch() on every request, so the real key can change while
+// tasks are running without exposing it to workers.
+const searchProxy = new AnySearchProxy({
+  getConfig: () => liveAnysearch(),
+  log: (message) => log(`anysearch: ${message}`),
+});
+
+function shutdownSearchProxy() {
+  try {
+    searchProxy.shutdown();
+  } catch {
+    // Shutdown is best-effort; the process is going away anyway.
+  }
 }
 
 // Ten per slot: the queue is a waiting room, not storage. Every unfinished task
@@ -814,6 +891,7 @@ function cliEnv(adapter) {
     if (
       key.startsWith("CB_BROKER_") ||
       key.startsWith("CB_TDAI_") ||
+      key.startsWith("CB_ANYSEARCH_") ||
       key.startsWith("CB_CLI_PATH") ||
       key === "CB_AGENTS"
     ) {
@@ -848,16 +926,21 @@ function closeAllClients() {
   liveClients.clear();
 }
 
-process.on("exit", closeAllClients);
+process.on("exit", () => {
+  closeAllClients();
+  shutdownSearchProxy();
+});
 for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) {
   process.on(sig, () => {
     closeAllClients();
+    shutdownSearchProxy();
     process.exit(0);
   });
 }
 // DSH closes the MCP pipe when it quits; that is the signal to take children down.
 process.stdin.on("close", () => {
   closeAllClients();
+  shutdownSearchProxy();
   process.exit(0);
 });
 
@@ -1172,8 +1255,8 @@ function tdaiBlock(profile) {
   if (tdai.knowledgeUrl) lines.push(`  知识库     ${tdai.knowledgeUrl}`);
   lines.push(`  记忆与技能  ${tdai.memoryUrl}`, "");
   lines.push(
-    "公共请求头（每条 curl 都要带）：",
-    "  content-type: application/json",
+    "公共请求头（每条 curl 都要带，请求体必须按 UTF-8 字节发送：稳妥做法是 JSON 写入 UTF-8 文件后 curl --data-binary @文件，或用 node/python 发送。）：",
+    "  content-type: application/json; charset=utf-8",
     `  authorization: Bearer ${tdai.apiKey}`,
     `  x-tdai-service-id: ${tdai.serviceId}`,
     `  x-tdai-user-id: ${tdai.userId}`,
@@ -1191,7 +1274,7 @@ function tdaiBlock(profile) {
       ...profile.paths.map((path) => `- ${path}`),
       "",
       "需要正文时（一次只读一篇）：",
-      `  POST ${tdai.memoryUrl}/scenario/read  {"path": "<从上面原样复制>"}   → data.content`,
+      `POST ${tdai.memoryUrl}/scenario/read  {"path": "<从上面原样复制>"}   → data.content`,
       "path 必须逐字复制，**不要加 scene_blocks/ 前缀**：带了前缀接口不报错，但返回空正文。",
       "返回空就是 path 错了，不是没有内容。同一 path 只读一次，要点写进报告。",
       `列表为空或要最新的：POST ${tdai.memoryUrl}/scenario/ls  {"path_prefix": ""}   → data.entries[]`,
@@ -1219,8 +1302,7 @@ function tdaiBlock(profile) {
       "先列出可用资源，再取 id（team_id 见上面的请求头）：",
       `  POST ${tdai.knowledgeUrl}/wiki/list        {"team_id": "${tdai.teamId}"}   → data.items[].wiki_id`,
       `  POST ${tdai.knowledgeUrl}/code-graph/list  {"team_id": "${tdai.teamId}"}   → data.items[].code_graph_id`,
-      "判据：跨文件结构 / 调用链 / 影响面 → code-graph；为什么这么设计 / 历史决策 → wiki；",
-      "      某段代码此刻的精确内容 → 读源码，不要用索引。",
+      "判据：跨文件结构 / 调用链 / 影响面 → code-graph；为什么这么设计 / 历史决策 → wiki；某段代码此刻的精确内容 → 读源码。",
       `用法：POST ${tdai.knowledgeUrl}/tools/list  {"knowledge_id": "<id>"}  取工具名；`,
       `      POST ${tdai.knowledgeUrl}/tools/call  {"knowledge_id": "<id>", "tool_name": "<tool>", "params": {}}  执行。`,
       "",
@@ -1265,7 +1347,7 @@ function requestBlock(ask) {
   ].join("\n");
 }
 
-async function buildEnvelope(input) {
+async function buildEnvelope(input, search = null) {
   const request = requestBlock(input.ask);
   const lines = request ? [request, ""] : [];
   lines.push("# 任务", input.objective.trim(), "");
@@ -1274,6 +1356,8 @@ async function buildEnvelope(input) {
   }
   const knowledge = tdaiBlock(await loadProfile());
   if (knowledge) lines.push(knowledge, "");
+  const optionalTools = renderAnysearchBlock(search);
+  if (optionalTools) lines.push(optionalTools, "");
   lines.push("# 边界");
   lines.push(`- 工作目录：${input.cwd}`);
   // Only meaningful when the block above actually rendered the rules it refers
@@ -1758,6 +1842,34 @@ class TaskManager {
     return counts;
   }
 
+  async prepareSearchRound(task) {
+    // A new round always gets a fresh credential; anything left from an earlier
+    // round is revoked first even though runTurn.finally should already have done it.
+    this.revokeSearchRound(task);
+    const config = liveAnysearch();
+    const round = (task.meta.turns ?? 0) + 1;
+    const state = await prepareSearchTurn({
+      proxy: searchProxy,
+      config,
+      ready: anysearchReady(config),
+      taskId: task.id,
+      round,
+      onAudit: (entry) => appendEvent(task, { ts: nowIso(), kind: "anysearch", ...entry }),
+      log: (message) => log(message),
+    });
+    task.meta.anysearch_available = state.status === "ready";
+    task.searchCredentialId = state.status === "ready" ? state.id : null;
+    return state;
+  }
+
+  revokeSearchRound(task) {
+    if (!task) return;
+    if (task.searchCredentialId) {
+      searchProxy.revoke(task.searchCredentialId);
+      task.searchCredentialId = null;
+    }
+  }
+
   async start(input) {
     const agSessionId = assertAgSessionId(input.ag_session_id);
     // Required, and required to be non-blank: an empty string would satisfy a
@@ -1822,6 +1934,9 @@ class TaskManager {
       // resolve }. Not persisted — a broker restart cannot re-answer a CLI that
       // is gone, so an interrupted task is reported as such instead.
       pendingApproval: null,
+      // In-memory handle of this turn's AnySearch credential (hash id, never the
+      // token itself). Revoked when the turn ends or the task stops.
+      searchCredentialId: null,
       meta: {
         title: input.title,
         objective: input.objective,
@@ -1861,6 +1976,11 @@ class TaskManager {
         // dispatched. The switch lives in the settings page, so a task cannot
         // record which entry points it got — only whether it got any.
         tdai_enabled: tdaiReady(liveTdai()),
+        // Whether AnySearch was switched on (and ready) when this task was
+        // dispatched; availability can still differ if the loopback bind failed,
+        // which the task pack states explicitly.
+        anysearch_enabled: anysearchReady(liveAnysearch()),
+        anysearch_available: false,
         send_count: 0,
         blocked_count: 0,
         blocked_reasons: [],
@@ -2076,11 +2196,15 @@ class TaskManager {
       if (!task.acpSessionId) throw new Error("session/new returned no sessionId");
       task.meta.acp_session_id = task.acpSessionId;
 
-      const envelope = await buildEnvelope({
-        ...input,
-        cwd: task.meta.cwd,
-        reportFormat: task.meta.report_format,
-      });
+      const search = await this.prepareSearchRound(task);
+      const envelope = await buildEnvelope(
+        {
+          ...input,
+          cwd: task.meta.cwd,
+          reportFormat: task.meta.report_format,
+        },
+        search,
+      );
       // The envelope is the broker's whole product; its size is the one number
       // that answers "how much context does a delegation cost".
       task.meta.delegation_chars = envelope.length;
@@ -2091,6 +2215,8 @@ class TaskManager {
       if (task.state === "cancelled") throw new Cancelled();
       await this.runTurn(task, envelope, rt);
     } catch (err) {
+      // A credential issued during startup must not survive a failure before the turn.
+      this.revokeSearchRound(task);
       // A task that never reached its turn still owns a process: it has to go, or
       // a logged-out retry loop would leave one orphan per attempt.
       if (task.pendingApproval) {
@@ -2415,6 +2541,9 @@ class TaskManager {
       task.meta.updated_at = nowIso();
       persist(task);
     } finally {
+      // The round is over: revoke its AnySearch credential before the process
+      // and its loopback entrance can be reused. A follow-up turn gets a new one.
+      this.revokeSearchRound(task);
       // A turn that ended with a request still parked leaves nothing to approve:
       // settle it so a later worker_approve cannot resolve a dead turn.
       if (task.pendingApproval) {
@@ -2484,6 +2613,12 @@ class TaskManager {
         task.meta.updated_at = nowIso();
         persist(task);
       }
+      // Every turn gets its own AnySearch credential; the previous round's was
+      // revoked in runTurn.finally. The notice goes at the top of the follow-up
+      // so the worker uses only the newest token and port.
+      const search = await this.prepareSearchRound(task);
+      const searchNotice = renderAnysearchUpdate(search);
+      const messageWithSearch = searchNotice ? `${searchNotice}\n\n${message}` : message;
       // Continuity across processes: the session lives on disk, so a fresh CLI can
       // pick it up with session/load (verified against 2.184.0).
       const rt = spawnCli(
@@ -2494,12 +2629,13 @@ class TaskManager {
         liveBypass(adapter.id),
       );
       task.client = rt;
-      this.runTurn(task, message, rt, true)
+      this.runTurn(task, messageWithSearch, rt, true)
         .catch((err) => log(`turn failed: ${err.message}`))
         .finally(release);
       task.meta.send_count = (task.meta.send_count ?? 0) + 1;
       return { task_id: task.id, state: "running" };
     } catch (err) {
+      this.revokeSearchRound(task);
       release();
       throw err;
     }
@@ -2605,6 +2741,7 @@ class TaskManager {
           skipped.push({ task_id: id, state: task.state, note: "任务已结束，未做改动" });
           continue;
         }
+        this.revokeSearchRound(task);
         // Unblock the CLI before tearing the process down: a request left
         // unanswered keeps the child in its waiting state, and the timer would
         // outlive the task. Rejecting here is plumbing, not a denial — nobody
@@ -2958,6 +3095,9 @@ function watchConfig() {
       timer = setTimeout(() => {
         timer = null;
         try {
+          // Switching AnySearch off (or breaking its config) closes the loopback
+          // listener and clears outstanding credentials immediately.
+          if (!anysearchReady(liveAnysearch())) shutdownSearchProxy();
           manager.pump();
         } catch (err) {
           log(`pump after config change failed: ${err.message}`);
@@ -3313,6 +3453,14 @@ log(
 );
 // The effective settings, in one line: the config file is easy to edit and hard
 // to verify, so the startup log states what was actually applied.
+const STARTUP_ANYSEARCH = liveAnysearch();
+log(
+  anysearchReady(STARTUP_ANYSEARCH)
+    ? `AnySearch on (apiUrl=${STARTUP_ANYSEARCH.apiUrl}, maxResults=${STARTUP_ANYSEARCH.maxResults}, maxSearchesPerTask=${STARTUP_ANYSEARCH.maxSearchesPerTask}; config ${CONFIG_FILE})`
+    : STARTUP_ANYSEARCH.enabled
+      ? `AnySearch on but incomplete (missing ${STARTUP_ANYSEARCH.missing.join(", ") || "invalid apiUrl"}); search will stay unavailable`
+      : `AnySearch off (enable it in the settings page; config ${CONFIG_FILE})`,
+);
 log(`limits: maxSlots=${MAX_SLOTS} pendingCap=${pendingCapFor(MAX_SLOTS)} agents=${AGENTS.enabled.join(",")} bypass=${JSON.stringify(AGENTS.bypass)} approvalTimeout=${Math.round(APPROVAL_TIMEOUT_MS / 1000)}s concurrency=per-process`);
 log(`instance=${INSTANCE_ID} pid=${process.pid}`);
 log("broker ready");

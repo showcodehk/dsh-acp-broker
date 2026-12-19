@@ -117,7 +117,7 @@ Uninstalling removes only the plugin package; the user data directory (tasks, lo
 
 ## How to use
 
-**Delegation must be requested explicitly.** Append this sentence to the end of the task prompt:
+For the dsh-acp-broker plugin to load and run properly, <font color="red">**DSH must use standard mode (standard) or creation mode (cordis)**</font>, then **explicitly** request delegation — append this sentence to the end of the task prompt:
 
 ```text
 Delegate the entire task above to agworker; you are only responsible for dispatching and reporting.
@@ -144,7 +144,7 @@ not signed in error_kind: auth
               summary: Agent CLI (<AGENT>) is not signed in (or its sign-in has expired).
 ```
 
-When sign-in is needed, call `worker_login({ agents: [<AGENT_IDS>] })` (`agents` is required and names the CLI to open; `cwd` is optional and makes the window match your current working directory). **Signing in must be done by a person**; the broker does not do it for you. On first use the CLI may first ask which directory to trust (its own safety confirmation) and then which site to sign in to. The broker neither chooses a site nor trusts a directory for the user; on a freshly installed machine even the trusted directory has not been decided yet, and those questions can only be answered by a person in the terminal window. **The broker never touches any credential，it does not read `settings.json`, and neither holds nor refreshes tokens. Sign-in state stays in the CLI's own process and on disk the whole time.**
+When sign-in is needed, call `worker_login({ agents: [<AGENT_IDS>] })` (`agents` is required and names the CLI to open; `cwd` is optional and makes the window match your current working directory). **Signing in must be done by a person**; the broker does not do it for you. On first use the CLI may first ask which directory to trust (its own safety confirmation) and then which site to sign in to. The broker neither chooses a site nor trusts a directory for the user; on a freshly installed machine even the trusted directory has not been decided yet, and those questions can only be answered by a person in the terminal window. **The broker never touches any credential, it does not read `settings.json`, and neither holds nor refreshes tokens. Sign-in state stays in the CLI's own process and on disk the whole time.**
 
 Note: `worker_login`'s `cwd` only decides where the window opens; **it does not create trust**. Whether the Agent CLI asks "do you trust this directory" depends on its own `settings.json` `trustedDirectories`.
 
@@ -163,17 +163,15 @@ CodeBuddy and WorkBuddy share one account system. **The duration and content of 
 
 ![dsh-acp-broker architecture](./assets/images/DSH-ACP-BROKER_EN.webp)
 
-The whole chain has only two communication legs, both over stdio, with no listening port:
+The core chain is two **stdio** communication legs; by default the broker listens on no port:
 
 - **DSH ↔ dsh-acp-broker**: MCP — dispatching, status checks and approvals all go this way, and results come back along the same path.
 - **dsh-acp-broker ↔ Agent CLI**: ACP — task packages go down, reports and `session/request_permission` come back.
 
-TDAI is an optional third leg, over HTTP rather than stdio, used in two ways:
+TDAI and AnySearch are two optional external capabilities, both off by default and both over HTTP; they do not use the stdio legs above:
 
-- **Direct L3 / L2 reads**: the broker fetches them when dispatching and writes them into the task package;
-- **Entry points for L0/L1, Skill, Wiki, Code Graph**: only the addresses and request headers go into the task package; the worker looks them up itself.
-
-The switch and connection parameters are on the settings page; see [TencentDB Agent Memory (TDAI)](#tencentdb-agent-memory-tdai) below.
+- **TDAI (optional)**: when dispatching, the broker reads the L3 operating doctrine and L2 scenario paths directly and writes them into the task package; it writes the read-only addresses and common request headers for L0/L1 memory retrieval, Skill, Wiki and Code Graph into the task package, and the worker curls them to verify things itself. The switch and connection parameters are on the settings page; see [TencentDB Agent Memory (TDAI)](#tencentdb-agent-memory-tdai) below.
+- **AnySearch (optional)**: when dispatching, the broker listens on a random port on `127.0.0.1` and issues a separate credential for each turn; the broker holds the real API key and forwards to the configured HTTPS upstream, so the real key never enters the task package, and the credential is revoked at turn end. If the local entry fails to start, the task package states that AnySearch is temporarily unavailable and records it under open questions; the task keeps running. See [AnySearch](#anysearch) below.
 
 ## Runtime
 
@@ -207,14 +205,18 @@ state/tasks/<ag_session_id>/consumed/<task_id>/    acknowledged: moved here afte
 
 | Setting | Effect | Values |
 |---|---|---|
-| Concurrent tasks | How many tasks run at once | 1–8, default 3; out-of-range values are clamped to the boundary and logged |
-| Approval timeout | Seconds a high-risk command waits for approval | 30–1800, default 180; out-of-range values are clamped, non-numbers fall back to 180 |
+| Concurrent tasks | How many tasks run at once | 1–8, default 3 |
+| Approval timeout | Seconds a high-risk command waits for approval | 30–1800, default 180 |
 | Agent CLI | Which Agent CLIs may take tasks, and whether pass-through bypass is on for each | `{ "enabled": ["codebuddy"], "bypass": { "codebuddy": true } }`; a missing bypass means `true` |
-| Skill/Memory URL | TDAI skill and memory service URL | `http://127.0.0.1:8420/v3` |
-| Knowledge URL | TDAI knowledge-base service URL (optional) | `http://127.0.0.1:8424/v3` |
-| ApiKey | `authorization: Bearer <apiKey>`; when core has no apiKey configured the value is not checked, but the header is still required | `local` |
-| ServiceID | `x-tdai-service-id`, also core's instance id | `default` |
-| UserID / TeamID / AgentID | The three identity headers; core uses them to fetch L3 / L2 / L1 / L0 | -- |
+| TDAI · Skill/Memory URL | TDAI skill and memory service URL | `http://127.0.0.1:8420/v3` |
+| TDAI · Knowledge URL | TDAI knowledge-base service URL (optional) | `http://127.0.0.1:8424/v3` |
+| TDAI · ApiKey | `authorization: Bearer <apiKey>`; when core has no apiKey configured the value is not checked, but the header is still required | `local` |
+| TDAI · ServiceID | `x-tdai-service-id`, also core's instance id | `default` |
+| TDAI · UserID / TeamID / AgentID | The three identity headers; core uses them to fetch L3 / L2 / L1 / L0 | -- |
+| AnySearch · API URL | Search API address, HTTPS only | `https://api.anysearch.com` |
+| AnySearch · API Key | Upstream API key, kept only in the broker | -- |
+| AnySearch · Max results per search | Upper limit on results per search | 1–10, default 5 |
+| AnySearch · Max calls per turn | Call limit per task per turn | 1–20, default 5 |
 
 ### Agent CLI
 
@@ -239,6 +241,15 @@ Three deliberate choices:
 - **Knowledge URL may be empty.** The "## Knowledge base" section is rendered only when it is filled in.
 
 With TDAI off, the worker has no contextual memory, and task packages can only be self-contained through `context` — that is the only cost of turning it off. The switch and addresses are hot-read: after saving, **the next task** builds its package from the new values; no DSH restart needed. The profile (L3 + L2) has a separate 5-minute cache, but the cache key includes address and identity, so changing an address invalidates it immediately.
+
+### AnySearch
+
+AnySearch is an optional, off-by-default tool capability. When enabled, the broker issues a separate loopback credential for each turn and writes curl entry points for four endpoints (general/vertical `search`, `domains`, `sub-domains`, and `extract`) into the task package. The credential is revoked when the turn ends; a follow-up (`worker_send`) gets a fresh credential and a note to use only the newest one, and the old one stops working.
+
+- **HTTPS-only API address**; saving settings performs no network probe.
+- **The key never reaches the worker**: the task package, `meta.json`, `events.jsonl`, logs and worker environment contain no real key — only this round's loopback address and credential.
+- **Quota and failures**: default 5 calls per task per turn and at most 5 results per search; local quota is reserved before forwarding and invalid local requests are not counted; upstream failures are not retried automatically and upstream error messages are not passed back to the worker.
+- **Entry failure**: if the loopback entry fails to start while AnySearch is enabled, the task package explicitly says AnySearch is temporarily unavailable and tells the worker to record it under open questions; the task still runs.
 
 ## Permissions
 

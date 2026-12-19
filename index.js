@@ -20,7 +20,9 @@ import {
   DEFAULT_AGENTS,
   LIMITS,
   normalizeAgents,
+  normalizeAnySearch,
   normalizeTdai,
+  validateAnySearchInput,
   validateTdaiInput,
 } from "./lib/config-schema.mjs";
 import { SERVER_NAME } from "./lib/constants.mjs";
@@ -285,7 +287,8 @@ function viewOf(config, stat) {
     (rawSlots !== undefined ||
       selection.fromFile ||
       rawTimeout !== undefined ||
-      config?.tdai !== undefined);
+      config?.tdai !== undefined ||
+      config?.anysearch !== undefined);
   return {
     path: CONFIG,
     maxSlots,
@@ -297,6 +300,13 @@ function viewOf(config, stat) {
     // still need, so the page can explain itself instead of just refusing.
     tdai: (() => {
       const { missing, ...settings } = normalizeTdai(config?.tdai);
+      return { ...settings, missing };
+    })(),
+    // AnySearch mirrors TDAI: the page owns the full section, the apiKey comes
+    // back in plaintext for the masked field with a reveal toggle, and `missing`
+    // tells the page what switching it on would still need.
+    anysearch: (() => {
+      const { missing, ...settings } = normalizeAnySearch(config?.anysearch);
       return { ...settings, missing };
     })(),
     agents: {
@@ -505,8 +515,9 @@ async function handleConfigPost(req, res) {
   const hasAgents = Object.prototype.hasOwnProperty.call(body, "agents");
   const hasTimeout = Object.prototype.hasOwnProperty.call(body, "approvalTimeoutSec");
   const hasTdai = Object.prototype.hasOwnProperty.call(body, "tdai");
-  if (!hasSlots && !hasAgents && !hasTimeout && !hasTdai) {
-    sendJson(res, 400, { error: "没有可保存的字段：maxSlots、agents、approvalTimeoutSec 或 tdai" });
+  const hasAnysearch = Object.prototype.hasOwnProperty.call(body, "anysearch");
+  if (!hasSlots && !hasAgents && !hasTimeout && !hasTdai && !hasAnysearch) {
+    sendJson(res, 400, { error: "没有可保存的字段：maxSlots、agents、approvalTimeoutSec、tdai 或 anysearch" });
     return;
   }
   if (hasSlots && !(Number.isInteger(body.maxSlots) && body.maxSlots >= LIMITS.minSlots && body.maxSlots <= LIMITS.maxSlots)) {
@@ -537,6 +548,13 @@ async function handleConfigPost(req, res) {
   const tdaiInput = hasTdai ? validateTdaiInput(body.tdai) : null;
   if (tdaiInput?.error) {
     sendJson(res, 400, { error: tdaiInput.error });
+    return;
+  }
+  // No network probe here: saving only validates and writes. Brokers pick the
+  // new section up by re-reading the file on the next task/request.
+  const anysearchInput = hasAnysearch ? validateAnySearchInput(body.anysearch) : null;
+  if (anysearchInput?.error) {
+    sendJson(res, 400, { error: anysearchInput.error });
     return;
   }
 
@@ -585,6 +603,9 @@ async function handleConfigPost(req, res) {
       // field the page no longer sends must disappear, not linger as a value
       // nobody can see or clear.
       next.tdai = tdaiInput.value;
+    }
+    if (hasAnysearch) {
+      next.anysearch = anysearchInput.value;
     }
 
     // Temp file plus rename in the same directory: a crash mid-write leaves the

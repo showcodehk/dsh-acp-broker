@@ -115,7 +115,7 @@ dsh plugin --profile desktop remove dsh-acp-broker
 
 ## 如何使用
 
-**必须显式要求触发委派。** 在任务提示词原文最后面接一句：
+为了 dsh-acp-broker 插件可以正常加载、运行，<font color="red">**DSH 必须使用标准模式（standard）或创造模式（cordis）**</font>，然后**显式**要求触发委派 —— 在任务提示词原文最后面接一句：
 
 ```text
 以上任务全部委派给 agworker 完成的，你只负责调度和汇报。
@@ -161,17 +161,15 @@ dsh-acp-broker 支持 CodeBuddy 和 QoderCN 的 Agent CLI ，目前这两个平�
 
 ![dsh-acp-broker 架构图](./assets/images/DSH-ACP-BROKER.webp)
 
-整条链路只有两段通信，都走 stdio，没有监听端口：
+核心链路是两段 **stdio** 通信，broker 默认不监听任何端口：
 
 - **DSH ↔ dsh-acp-broker**：MCP —— 派单、查状态、批准都走这条，结果沿原路返回。
 - **dsh-acp-broker ↔ Agent CLI**：ACP —— 任务包发下去，报告和 `session/request_permission` 一起传回来。
 
-TDAI 是可选的第三段，走 HTTP 而不是 stdio，分两种用法：
+TDAI 与 AnySearch 是两个默认关闭的可选外部能力，都走 HTTP，不占用上面的 stdio 链路：
 
-- **直读 L3 / L2**：broker 派单时自己取，写进任务包；
-- **入口 L0/L1、Skill、Wiki、Code Graph**：只把地址和请求头写进任务包，由 worker 自己查。
-
-开关和连接参数都在设置页，见下文「[TencentDB Agent Memory (TDAI)](#tencentdb-agent-memory-tdai)」。
+- **TDAI（可选）**：派单时直接读取 L3 工作准则与 L2 场景路径，写进任务包；把 L0/L1 记忆检索、Skill、Wiki 与 Code Graph 只读地址和公共请求头，写进任务包，由 worker 自己 curl 查证。开关和连接参数都在设置页，见下文「[TencentDB Agent Memory (TDAI)](#tencentdb-agent-memory-tdai)」。
+- **AnySearch（可选）**：派单时监听 `127.0.0.1` 的随机端口，为每一轮签发独立凭证；broker 持有真实 API Key 并转发到配置的 HTTPS 上游，真实 Key 不进任务包，轮次结束立即撤销凭证。本机入口启动失败时，任务包会写明 AnySearch 暂不可用并记入「未决」，任务继续执行。见下文「[AnySearch](#anysearch)」。
 
 ## 运行时
 
@@ -205,14 +203,18 @@ state/tasks/<ag_session_id>/consumed/<task_id>/    已签收：worker_end 之后
 
 | 配置项 | 作用 | 取值 |
 |---|---|---|
-| 并发任务数 | 同时运行的任务数 | 1–8，默认 3；越界夹到边界并写日志 |
-| 审批超时 | 高危命令等待批准的秒数 | 30–1800，默认 180；越界夹到边界，非数字退回 180 |
+| 并发任务数 | 同时运行的任务数 | 1–8，默认 3 |
+| 审批超时 | 高危命令等待批准的秒数 | 30–1800，默认 180 |
 | Agent CLI | 允许接单的 Agent CLI，以及每个 CLI 是否透传 bypass | `{ "enabled": ["codebuddy"], "bypass": { "codebuddy": true } }`；缺省 bypass 视为 `true` |
-| Skill/Memory URL | TDAI 技能与记忆服务链接 | `http://127.0.0.1:8420/v3` |
-| Knowledge URL | TDAI 知识库服务链接（可选） | `http://127.0.0.1:8424/v3` |
-| ApiKey | `authorization: Bearer <apiKey>`；core 未配置 apiKey 时不校验值，但头不能少 | `local` |
-| ServiceID | `x-tdai-service-id`，也是 core 的实例 id | `default` |
-| UserID / TeamID / AgentID | 三个身份头，core 按它们取 L3 / L2 / L1 / L0 | -- |
+| TDAI · Skill/Memory URL | TDAI 技能与记忆服务链接 | `http://127.0.0.1:8420/v3` |
+| TDAI · Knowledge URL | TDAI 知识库服务链接（可选） | `http://127.0.0.1:8424/v3` |
+| TDAI · ApiKey | `authorization: Bearer <apiKey>`；core 未配置 apiKey 时不校验值，但头不能少 | `local` |
+| TDAI · ServiceID | `x-tdai-service-id`，core 的实例 id | `default` |
+| TDAI · UserID / TeamID / AgentID | 三个身份头，core 按它们取 L3 / L2 / L1 / L0 | -- |
+| AnySearch · API URL | 搜索 API 地址，仅允许 HTTPS | `https://api.anysearch.com` |
+| AnySearch · API Key | 上游 API Key，仅 broker 留存 | -- |
+| AnySearch · 单次搜索结果条数 | 单次搜索结果数上限 | 1–10，默认 5 |
+| AnySearch · 每轮最多调用次数 | 每任务每轮调用次数上限 | 1–20，默认 5 |
 
 ### Agent CLI
 
@@ -237,6 +239,15 @@ TDAI 交给 worker 的是**入口**，不是结论：工作准则、场景索引
 - **Knowledge URL 可空。** 填了才渲染「## 知识库」那一节。
 
 关掉 TDAI 时，worker 没有任何上下文记忆，那时任务包只能靠 `context` 自包含——这是关开关的唯一代价。开关与地址都是热读的：保存后**下一个任务**就按新值拼任务包，不需要重启 DSH。画像（L3 + L2）另有 5 分钟缓存，但缓存键带地址与身份，改地址会立即失效。
+
+### AnySearch
+
+AnySearch 是默认关闭的可选工具能力。启用后，broker 为每个执行轮次签发独立的本机回环凭证，把四项接口（通用/垂直搜索 `search`、领域目录 `domains`、子域与参数 `sub-domains`、正文提取 `extract`）以 curl 入口写进任务包；轮次结束立即撤销凭证，续聊（`worker_send`）换发新凭证并提示只用最新一条，旧凭证失效。
+
+- **只允许 HTTPS API 地址**；保存设置时不做联网测试。
+- **Key 不回传 worker**：任务包、`meta.json`、`events.jsonl`、日志与 worker 环境变量里都没有真实 Key，只有本轮本机回环地址与凭证。
+- **额度与失败**：默认每任务每轮 5 次调用、单次最多 5 条结果；先扣本地额度再转发，非法本地请求不扣次数；上游失败不自动重试，上游错误消息不回传给 worker。
+- **入口启动失败**：如果启用后本机回环端口启动失败，任务包会明确写入「AnySearch 暂不可用」与「未决」提示，任务继续执行。
 
 ## 权限
 

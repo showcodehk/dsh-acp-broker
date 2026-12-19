@@ -1,0 +1,97 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1408" height="940" viewBox="0 0 1408 940">
+  <defs>
+    <style>
+      .en { font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif; }
+      .mono { font-family: Consolas, "SFMono-Regular", Menlo, monospace; }
+    </style>
+  </defs>
+
+  <rect width="1408" height="940" fill="#FFFFFF"/>
+
+  <!-- DSH -->
+  <rect x="102" y="111" width="822" height="120" rx="22" fill="#E6EFFA" stroke="#8AA5BE" stroke-width="2"/>
+  <text class="en" x="146" y="161" font-size="29" font-weight="600" fill="#0B4A7A">DSH (Main Agent)</text>
+  <text class="en" x="146" y="200" font-size="21" fill="#25608A">MCP client · dispatch / report / approve · Settings</text>
+
+  <!-- MCP / stdio -->
+  <line x1="517" y1="242" x2="517" y2="292" stroke="#2F2F2F" stroke-width="3.5"/>
+  <polygon points="517,232 509,244 525,244" fill="#2F2F2F"/>
+  <polygon points="517,302 509,290 525,290" fill="#2F2F2F"/>
+  <text class="en" x="537" y="274" font-size="24" fill="#333333">MCP / stdio</text>
+
+  <!-- Broker -->
+  <rect x="102" y="303" width="822" height="379" rx="24" fill="#EDECFD" stroke="#A39DC9" stroke-width="2"/>
+  <text class="en" x="146" y="357" font-size="28" fill="#3B308A">dsh-acp-broker (MCP server)</text>
+
+  <!-- Broker cards: row 1 -->
+  <rect x="145" y="379" width="365" height="99" rx="16" fill="#FFFFFF" stroke="#B8B3DC" stroke-width="1.5"/>
+  <text class="en" x="179" y="420" font-size="25" fill="#3B308A">Concurrency slots</text>
+  <text class="en" x="179" y="457" font-size="21" fill="#4F4F8F">default 3 (1–8) · queued</text>
+
+  <rect x="519" y="379" width="365" height="99" rx="16" fill="#FFFFFF" stroke="#B8B3DC" stroke-width="1.5"/>
+  <text class="en" x="553" y="420" font-size="25" fill="#3B308A">Task directory</text>
+  <text class="en" x="553" y="457" font-size="21" fill="#4F4F8F">state/tasks/&lt;ag-session&gt;/</text>
+
+  <!-- Broker cards: row 2 -->
+  <rect x="145" y="515" width="365" height="99" rx="16" fill="#FFFFFF" stroke="#B8B3DC" stroke-width="1.5"/>
+  <text class="en" x="179" y="556" font-size="25" fill="#3B308A">Report normalization</text>
+  <text class="en" x="179" y="593" font-size="21" fill="#4F4F8F">conclusion / evidence / pending</text>
+
+  <rect x="519" y="515" width="365" height="99" rx="16" fill="#FFFFFF" stroke="#B8B3DC" stroke-width="1.5"/>
+  <text class="en" x="553" y="556" font-size="25" fill="#3B308A">Config hot-reload</text>
+  <text class="en" x="553" y="593" font-size="21" fill="#4F4F8F">broker.config.json</text>
+
+  <text class="en" x="146" y="655" font-size="18.5" fill="#5B4F9E">Spawn Agent CLI subprocess · high-risk commands pause for approval · sessions resume</text>
+
+  <!-- ACP / stdio -->
+  <line x1="517" y1="692" x2="517" y2="746" stroke="#2F2F2F" stroke-width="3.5"/>
+  <polygon points="517,682 509,694 525,694" fill="#2F2F2F"/>
+  <polygon points="517,756 509,744 525,744" fill="#2F2F2F"/>
+  <text class="en" x="537" y="727" font-size="24" fill="#333333">ACP / stdio</text>
+
+  <!-- Agent CLI -->
+  <rect x="102" y="755" width="822" height="121" rx="22" fill="#E1F4EE" stroke="#81ABA0" stroke-width="2"/>
+  <text class="en" x="146" y="808" font-size="30" font-weight="600" fill="#0A4F45">Agent CLI</text>
+  <text class="en" x="146" y="850" font-size="21" fill="#156856">CodeBuddy / QoderCN · high-risk commands routed back for approval</text>
+
+  <!-- Settings page dashed connector -->
+  <path d="M 924 172 L 1062 172 L 1062 321" fill="none" stroke="#B0B0B0" stroke-width="2" stroke-dasharray="10 8"/>
+  <text class="en" x="1078" y="242" font-size="22" fill="#555555">Settings</text>
+
+  <!-- Data directory -->
+  <rect x="1004" y="323" width="310" height="153" rx="18" fill="#EFEEE7" stroke="#BBBCB4" stroke-width="2"/>
+  <text class="en" x="1034" y="371" font-size="25" fill="#2B2B24">Data directory</text>
+  <text class="en" x="1034" y="410" font-size="21" fill="#4F5A62">tasks / logs</text>
+  <text class="en" x="1034" y="444" font-size="21" fill="#4F5A62">broker.config.json</text>
+
+  <!-- Broker <-> data directory -->
+  <line x1="934" y1="400" x2="992" y2="400" stroke="#2F2F2F" stroke-width="3.5"/>
+  <polygon points="924,400 936,393 936,407" fill="#2F2F2F"/>
+  <polygon points="1002,400 990,393 990,407" fill="#2F2F2F"/>
+
+  <!-- TDAI -->
+  <rect x="1004" y="496" width="310" height="184" rx="18" fill="#FAECDA" stroke="#CDB28E" stroke-width="2" stroke-dasharray="10 8"/>
+  <text class="en" x="1034" y="535" font-size="25" fill="#6B3300">TDAI (optional)</text>
+  <text class="en" x="1034" y="571" font-size="20.5" fill="#884C00">direct read L3 / L2</text>
+  <text class="en" x="1034" y="601" font-size="20.5" fill="#884C00">entry L0/L1 · Skill</text>
+  <text class="en" x="1034" y="631" font-size="20.5" fill="#884C00">Wiki / Code Graph</text>
+  <text class="en" x="1034" y="661" font-size="20.5" fill="#A06A18">8420 · 8424</text>
+
+  <!-- Broker -> TDAI -->
+  <line x1="924" y1="588" x2="994" y2="588" stroke="#B8741A" stroke-width="2" stroke-dasharray="9 7"/>
+  <polygon points="1002,588 990,581 990,595" fill="#B8741A"/>
+  <text class="en" x="932" y="579" font-size="16" fill="#B8741A">memory</text>
+
+  <!-- AnySearch -->
+  <rect x="1004" y="698" width="310" height="155" rx="18" fill="#E4F3F6" stroke="#82B5BF" stroke-width="2" stroke-dasharray="10 8"/>
+  <text class="en" x="1034" y="740" font-size="24" fill="#155E6B">AnySearch (optional)</text>
+  <text class="en" x="1034" y="774" font-size="16.5" fill="#1F6F7D">loopback 127.0.0.1 · random port</text>
+  <text class="en" x="1034" y="801" font-size="16.5" fill="#1F6F7D">per-round token · revoked when end</text>
+  <text class="en" x="1034" y="828" font-size="16.5" fill="#1F6F7D">key kept only in broker</text>
+
+  <!-- Broker -> AnySearch -->
+  <path d="M 924 650 L 964 650 L 964 787 L 994 787" fill="none" stroke="#3A8A9A" stroke-width="2" stroke-dasharray="9 7"/>
+  <polygon points="1002,787 990,780 990,794" fill="#3A8A9A"/>
+  <text class="en" x="938" y="640" font-size="16" fill="#3A8A9A">tools</text>
+</svg>

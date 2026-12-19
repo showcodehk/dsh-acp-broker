@@ -9,6 +9,13 @@
     "teamId": "team-xxx",
     "agentId": "agt-xxx"
   },
+  "anysearch": {
+    "enabled": false,
+    "apiUrl": "https://api.anysearch.com",
+    "apiKey": "",
+    "maxResults": 5,
+    "maxSearchesPerTask": 5
+  },
   "agents": {
     "enabled": ["codebuddy"],
     "bypass": {}
